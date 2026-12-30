@@ -1,4 +1,4 @@
-"""Constants for the IDMate Telemetry integration."""
+"""Constants for the IDmate Connect integration."""
 
 DOMAIN = "idmate_telemetry"
 

@@ -1,4 +1,4 @@
-# IDMate Telemetry
+# IDmate Connect
 
 Bridge Home Assistant to [IDmate](https://github.com/IDmate-app/IDMate), in two
 directions chosen from a menu:

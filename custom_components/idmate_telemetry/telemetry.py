@@ -162,7 +162,7 @@ class IdmateTelemetry:
         client.loop_start()
         self._client = client
         _LOGGER.info(
-            "IDMate Telemetry: MQTT client for '%s' -> %s:%s",
+            "IDmate Connect: MQTT client for '%s' -> %s:%s",
             self._cfg["device"],
             self._cfg["host"],
             self._cfg.get("port", 8883),
@@ -243,7 +243,7 @@ class IdmateTelemetry:
         if self._client is not None:
             result = self._client.publish(self._topic, payload=telegram, qos=0)
             _LOGGER.debug(
-                "IDMate Telemetry: %d bytes -> %s (%s, rc=%s)",
+                "IDmate Connect: %d bytes -> %s (%s, rc=%s)",
                 len(telegram),
                 self._topic,
                 reason,

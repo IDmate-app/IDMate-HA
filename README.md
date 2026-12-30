@@ -1,4 +1,4 @@
-# IDMate Telemetry — Home Assistant Integration
+# IDmate Connect — Home Assistant Integration
 
 Bridge Home Assistant to [IDmate](https://github.com/IDmate-app/IDMate). The
 integration works in two directions; you pick one from a menu when adding it,
@@ -32,8 +32,17 @@ HTTP is fine; from outside use the HTTPS address of your reverse proxy.
 
 1. HACS → ⋮ → **Custom repositories**.
 2. Add `https://github.com/IDmate-app/IDMate-HA`, category **Integration**.
-3. Install **IDMate Telemetry**, then restart Home Assistant.
-4. Settings → Devices & Services → **Add Integration** → *IDMate Telemetry*.
+3. Install **IDmate Connect**, then restart Home Assistant.
+4. Settings → Devices & Services → **Add Integration** → *IDmate Connect*.
+
+Formerly called *IDMate Telemetry*; the internal name `idmate_telemetry` is
+unchanged, so existing entries keep working.
+
+If HACS shows no version for an older installation, or reports
+`custom_components/None/manifest.json`, its entry points to the earlier
+repository: remove it in HACS only (choose *Ignore* when asked about the
+configured integration, do not delete the integration itself), add the
+repository above again, download it and restart Home Assistant.
 
 ### Manual installation
 

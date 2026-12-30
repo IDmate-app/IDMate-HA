@@ -1,6 +1,6 @@
 {
   "domain": "idmate_telemetry",
-  "name": "IDMate Telemetry",
+  "name": "IDmate Connect",
   "codeowners": ["@TheInGoF"],
   "config_flow": true,
   "documentation": "https://github.com/IDmate-app/IDMate-HA",
@@ -8,5 +8,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/IDmate-app/IDMate-HA/issues",
   "requirements": [],
-  "version": "1.5.0"
+  "version": "1.5.1"
 }

@@ -71,7 +71,7 @@
         }
       },
       "telemetry": {
-        "title": "IDMate Telemetry — MQTT-Verbindung",
+        "title": "IDmate Connect — MQTT-Verbindung",
         "description": "Verbindung zum IDMate-MQTT-Broker im LAN. Wie die ESP32-Sticks ist der Broker plain (Port 1883) und anonym — die Sicherheit ist der AES-Key. Kein TLS, kein Benutzer/Passwort und keine Freigabe nach außen nötig.",
         "data": {
           "device": "Gerätename (IDMate-Fahrzeug-ID, z.B. id7)",
@@ -101,7 +101,7 @@
         }
       },
       "entities": {
-        "title": "IDMate Telemetry — Entity-Zuordnung",
+        "title": "IDmate Connect — Entity-Zuordnung",
         "description": "Quell-Entities wählen. SoC und Geschwindigkeit sind Pflicht, der Rest optional. Einheiten für Reichweite/Leistung/Kilometerstand werden automatisch erkannt (m/km/mi, W/kW).",
         "data": {
           "soc_entity": "Ladezustand (%)",
