@@ -26,6 +26,10 @@ class IdmateTracker(IdmateVehicleEntity, TrackerEntity):
     """GPS position of an imported vehicle (named after the vehicle)."""
 
     _attr_name = None  # has_entity_name + None -> uses the device (vehicle) name
+    # Home Assistant files trackers under "Diagnostic", where nobody looks for the
+    # position of a car.
+    _attr_entity_category = None
+    _attr_icon = "mdi:car"
 
     def __init__(self, coordinator, entry_id, device, vehicle):
         super().__init__(coordinator, entry_id, device, vehicle)
