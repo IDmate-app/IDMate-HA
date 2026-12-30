@@ -112,13 +112,15 @@ by hand.
 
 Enter the address and the token (see above) and the poll interval (default 30 s).
 
-For each exposed vehicle the integration creates a **device** with sensors (state
-of charge, speed, power, range, odometer, heading, voltage, current, battery &
-outside temperature, logger battery, LTE signal, mobile operator) and a
-**`device_tracker`** for the map. Values follow the IDMate server's latest known
-state (refreshed every poll). A sensor is unavailable while its vehicle doesn't
-report that field. New vehicles exposed later in IDMate appear after reloading
-the entry.
+All exposed vehicles come through this one entry. Each becomes a **device** with
+a **`device_tracker`** for the map and sensors for the values IDmate knows of it
+(state of charge, speed, power, range, odometer, heading, voltage, current,
+battery & outside temperature, logger battery, LTE signal, mobile operator).
+Values follow the IDmate server's latest known state (refreshed every poll).
+
+A sensor is created once IDmate has its value. Further values and vehicles exposed
+later in IDmate appear by themselves. A sensor whose value goes missing later on
+becomes unavailable.
 
 ## Requirements
 

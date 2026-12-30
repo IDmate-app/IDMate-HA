@@ -8,18 +8,18 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .entity import IdmateVehicleEntity
+from .entity import IdmateVehicleEntity, add_when_known
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id][1]
-    entities = [
-        IdmateTracker(coordinator, entry.entry_id, device, vehicle)
-        for device, vehicle in (coordinator.data or {}).items()
-    ]
-    async_add_entities(entities)
+    add_when_known(
+        hass, entry, coordinator, async_add_entities, "device_tracker",
+        [("location", ("lat", "lon"),
+          lambda device, vehicle: IdmateTracker(coordinator, entry.entry_id, device, vehicle))],
+    )
 
 
 class IdmateTracker(IdmateVehicleEntity, TrackerEntity):
@@ -53,4 +53,4 @@ class IdmateTracker(IdmateVehicleEntity, TrackerEntity):
 
     @property
     def available(self) -> bool:
-        return super().available and "lat" in self._state and "lon" in self._state
+        return super().available and None not in (self.latitude, self.longitude)

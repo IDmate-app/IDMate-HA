@@ -45,6 +45,7 @@ CONF_HEADING = "heading_entity"
 CONF_IMPORT_URL = "import_url"
 CONF_IMPORT_TOKEN = "import_token"
 CONF_IMPORT_INTERVAL = "import_interval"
+CONF_TIDIED = "tidied"  # entities without a value were removed once
 
 # ── Defaults ─────────────────────────────────────────────────
 DEFAULT_IMPORT_INTERVAL = 30  # poll interval for imported vehicles (s)

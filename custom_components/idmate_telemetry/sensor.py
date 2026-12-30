@@ -23,15 +23,15 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .entity import IdmateVehicleEntity
+from .entity import IdmateVehicleEntity, add_when_known
 
 _M = SensorStateClass.MEASUREMENT
 
 SENSORS: tuple[SensorEntityDescription, ...] = (
     SensorEntityDescription(key="soc", name="State of charge", native_unit_of_measurement=PERCENTAGE, device_class=SensorDeviceClass.BATTERY, state_class=_M),
-    SensorEntityDescription(key="speed", name="Speed", native_unit_of_measurement=UnitOfSpeed.KILOMETERS_PER_HOUR, device_class=SensorDeviceClass.SPEED, state_class=_M),
-    SensorEntityDescription(key="power", name="Power", native_unit_of_measurement=UnitOfPower.KILO_WATT, device_class=SensorDeviceClass.POWER, state_class=_M),
-    SensorEntityDescription(key="range_km", name="Range", native_unit_of_measurement=UnitOfLength.KILOMETERS, device_class=SensorDeviceClass.DISTANCE, state_class=_M),
+    SensorEntityDescription(key="speed", name="Speed", native_unit_of_measurement=UnitOfSpeed.KILOMETERS_PER_HOUR, device_class=SensorDeviceClass.SPEED, suggested_display_precision=0, state_class=_M),
+    SensorEntityDescription(key="power", name="Power", native_unit_of_measurement=UnitOfPower.KILO_WATT, device_class=SensorDeviceClass.POWER, suggested_display_precision=1, state_class=_M),
+    SensorEntityDescription(key="range_km", name="Range", native_unit_of_measurement=UnitOfLength.KILOMETERS, device_class=SensorDeviceClass.DISTANCE, suggested_display_precision=0, state_class=_M),
     SensorEntityDescription(key="odometer", name="Odometer", native_unit_of_measurement=UnitOfLength.KILOMETERS, device_class=SensorDeviceClass.DISTANCE, suggested_display_precision=0, state_class=SensorStateClass.TOTAL_INCREASING),
     SensorEntityDescription(key="heading", name="Heading", native_unit_of_measurement=DEGREE, state_class=_M, icon="mdi:compass"),
     SensorEntityDescription(key="voltage", name="Voltage", native_unit_of_measurement=UnitOfElectricPotential.VOLT, device_class=SensorDeviceClass.VOLTAGE, state_class=_M),
@@ -48,11 +48,14 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id][1]
-    entities: list[IdmateSensor] = []
-    for device, vehicle in (coordinator.data or {}).items():
-        for desc in SENSORS:
-            entities.append(IdmateSensor(coordinator, entry.entry_id, device, vehicle, desc))
-    async_add_entities(entities)
+
+    def _maker(desc: SensorEntityDescription):
+        return lambda device, vehicle: IdmateSensor(coordinator, entry.entry_id, device, vehicle, desc)
+
+    add_when_known(
+        hass, entry, coordinator, async_add_entities, "sensor",
+        [(desc.key, (desc.key,), _maker(desc)) for desc in SENSORS],
+    )
 
 
 class IdmateSensor(IdmateVehicleEntity, SensorEntity):
@@ -69,4 +72,4 @@ class IdmateSensor(IdmateVehicleEntity, SensorEntity):
 
     @property
     def available(self) -> bool:
-        return super().available and self.entity_description.key in self._state
+        return super().available and self._state.get(self.entity_description.key) is not None
