@@ -30,6 +30,7 @@ from .const import (
     DEFAULT_STILL_POINTS,
     PROTO_VERSION,
 )
+from .position import PositionGuard, haversine_m
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,16 +63,6 @@ _SCHEMA = [
 ]
 
 _MILES_TO_KM = 1.609344
-_EARTH_R = 6_371_000.0  # mean Earth radius (m)
-
-
-def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Great-circle distance between two WGS84 points, in metres."""
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dphi = math.radians(lat2 - lat1)
-    dlmb = math.radians(lon2 - lon1)
-    a = math.sin(dphi / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlmb / 2) ** 2
-    return 2 * _EARTH_R * math.asin(min(1.0, math.sqrt(a)))
 
 
 def _bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -121,12 +112,14 @@ def build_telegram(aes_key: bytes, values: dict, ts: int) -> bytes:
 
 
 class IdmateTelemetry:
-    """Owns a persistent MQTT connection and publishes telegrams on a timer."""
+    """Decides when to send the mapped values and publishes them over MQTT.
+
+    exporter.py replaces only the transport."""
 
     def __init__(self, hass: HomeAssistant, cfg: dict) -> None:
         self.hass = hass
         self._cfg = cfg
-        self._aes_key = bytes.fromhex(cfg["aes_key"])
+        self._aes_key = bytes.fromhex(cfg.get("aes_key") or "")
         self._topic = f"tele/{cfg['device']}/data"
         self._client = None
 
@@ -143,6 +136,7 @@ class IdmateTelemetry:
         self._last_bearing: float | None = None
         self._was_active = False  # was moving on the previous tick
         self._still_count = 0  # standstill points already sent since last stop
+        self._guard = PositionGuard()
 
     # ── lifecycle ────────────────────────────────────────────
     def start(self) -> None:
@@ -199,10 +193,14 @@ class IdmateTelemetry:
 
         # Distance + bearing relative to the last point we actually sent.
         dist = bearing = None
+        if "la" in values and not self._guard.accept(
+            values["la"], values["lo"], now, values.get("v", 0)
+        ):
+            del values["la"], values["lo"]  # jumped back to an old position
         lat = values.get("la")
         lon = values.get("lo")
         if lat is not None and self._last_lat is not None:
-            dist = _haversine_m(self._last_lat, self._last_lon, lat, lon)
+            dist = haversine_m(self._last_lat, self._last_lon, lat, lon)
             bearing = _bearing_deg(self._last_lat, self._last_lon, lat, lon)
 
         if active:
@@ -229,6 +227,18 @@ class IdmateTelemetry:
         if "hd" not in values and bearing is not None and values.get("v", 0) > 0 and dist and dist > 5:
             values["hd"] = int(round(bearing)) % 360
 
+        self._send(values, now, reason)
+
+        # Advance state only on an actual send.
+        self._last_sent = now
+        if lat is not None:
+            self._last_lat = lat
+            self._last_lon = lon
+        if bearing is not None:
+            self._last_bearing = bearing
+
+    def _send(self, values: dict, now: float, reason: str) -> None:
+        """Hand one set of values over to the transport (here: MQTT)."""
         telegram = build_telegram(self._aes_key, values, int(now))
         if self._client is not None:
             result = self._client.publish(self._topic, payload=telegram, qos=0)
@@ -239,14 +249,6 @@ class IdmateTelemetry:
                 reason,
                 getattr(result, "rc", "?"),
             )
-
-        # Advance state only on an actual send.
-        self._last_sent = now
-        if lat is not None:
-            self._last_lat = lat
-            self._last_lon = lon
-        if bearing is not None:
-            self._last_bearing = bearing
 
     def _decide(self, values: dict, now: float, dist, bearing) -> str | None:
         """Return the trigger reason, or None if no telegram should be sent.
@@ -280,9 +282,10 @@ class IdmateTelemetry:
             return None
         raw = st.attributes.get(attr) if attr else st.state
         try:
-            return float(raw)
+            value = float(raw)
         except (TypeError, ValueError):
             return None
+        return value if math.isfinite(value) else None
 
     def _unit(self, entity_id: str | None) -> str:
         if not entity_id:

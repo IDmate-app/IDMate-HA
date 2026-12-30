@@ -3,10 +3,71 @@
     "step": {
       "user": {
         "title": "IDMate",
-        "description": "What do you want to set up?",
+        "description": "Which way should the vehicle values go?",
         "menu_options": {
-          "telemetry": "Vehicle telemetry (encrypted MQTT)",
-          "import_vehicles": "Import IDMate vehicles into Home Assistant (HTTP)"
+          "export_vehicle": "Export: Home Assistant → IDmate",
+          "import_vehicles": "Import: IDmate → Home Assistant",
+          "telemetry": "Export over your own MQTT broker (by hand)"
+        }
+      },
+      "export_vehicle": {
+        "title": "Export: connection to IDmate",
+        "description": "You find the address and token in IDmate under Settings → Interfaces → Home Assistant. Set the vehicle to “Home Assistant → IDmate” there as well. Needed once, further vehicles use the same connection.",
+        "data": {
+          "url": "IDmate server (IP is enough)",
+          "token": "Token"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.50; http:// and :3004 are added.",
+          "token": "Generate it in IDmate and paste it here."
+        }
+      },
+      "vehicle": {
+        "title": "Export: vehicle",
+        "description": "Which vehicle in IDmate should receive the values?",
+        "data": {
+          "device": "Vehicle in IDmate",
+          "source_device": "The same car in Home Assistant"
+        },
+        "data_description": {
+          "source_device": "Optional: the device of your car integration. The sensors in the next step are suggested from it."
+        }
+      },
+      "sensors": {
+        "title": "Export: sensors for {vehicle}",
+        "description": "Assign the matching entity to each value. State of charge and speed are required, the rest is optional. Units are detected. Please check the suggestions; you can change them later with “Configure”.",
+        "data": {
+          "soc_entity": "State of charge (%)",
+          "speed_entity": "Speed",
+          "location_entity": "Location (device_tracker)",
+          "odometer_entity": "Odometer",
+          "range_entity": "Remaining range",
+          "power_entity": "Power",
+          "ext_temp_entity": "Outside temperature",
+          "soe_entity": "Energy content (kWh)",
+          "hvac_entity": "Auxiliary consumers",
+          "cabin_temp_entity": "Cabin temperature",
+          "heading_entity": "Heading"
+        },
+        "data_description": {
+          "soc_entity": "Required — battery level (%).",
+          "speed_entity": "Required — drives trip detection and how often data is sent.",
+          "location_entity": "GPS for the map. The distance and heading triggers are computed from it, and heading is sent automatically while driving.",
+          "odometer_entity": "Total mileage.",
+          "range_entity": "Estimated remaining range.",
+          "power_entity": "Current power (driving/charging).",
+          "ext_temp_entity": "Outside temperature.",
+          "soe_entity": "Energy left per battery (kWh or Wh).",
+          "hvac_entity": "Power of climate/heating and auxiliary consumers (W or kW).",
+          "cabin_temp_entity": "Cabin temperature.",
+          "heading_entity": "Optional override — leave empty to use the heading computed from GPS movement."
+        }
+      },
+      "reauth_confirm": {
+        "title": "New token for IDmate",
+        "description": "IDmate ({url}) no longer accepts the stored token. Enter the current one from Settings → Interfaces → Home Assistant.",
+        "data": {
+          "token": "Token"
         }
       },
       "telemetry": {
@@ -70,16 +131,16 @@
         }
       },
       "import_vehicles": {
-        "title": "Import IDMate vehicles",
-        "description": "Pulls the vehicles you exposed in IDMate (Admin → Interfaces) into HA. First open that page, generate a token and tick the vehicles to share — then paste the values below.",
+        "title": "Import: vehicles from IDmate",
+        "description": "Brings vehicles from IDmate into Home Assistant. In IDmate, under Settings → Interfaces → Home Assistant, generate a token and set the vehicle to “IDmate → Home Assistant”.",
         "data": {
           "import_url": "IDMate server (IP is enough)",
-          "import_token": "Read token",
+          "import_token": "Token",
           "import_interval": "Poll interval (s)"
         },
         "data_description": {
           "import_url": "Just type the server's LAN IP, e.g. 192.168.1.50 — http:// and :3004 are added automatically. Shown on the IDMate admin page.",
-          "import_token": "Copy it from IDMate → Admin → Interfaces (the 'Read token' field).",
+          "import_token": "Copy it from IDmate: Settings → Interfaces → Home Assistant.",
           "import_interval": "How often to refresh, in seconds. 30 is fine."
         }
       }
@@ -89,17 +150,22 @@
       "aes_key_hex": "The AES key must contain only hex characters (0-9, a-f).",
       "cannot_connect": "Could not reach the IDMate server at this URL.",
       "invalid_auth": "The IDMate server rejected this token.",
-      "not_configured": "IDMate has no Home Assistant export configured yet (set a token in IDMate admin)."
+      "not_configured": "No token is set in IDmate yet (Settings → Interfaces → Home Assistant).",
+      "server_too_old": "This IDmate server does not know the export yet. Please update IDmate."
     },
     "abort": {
-      "already_configured": "This entry is already configured."
+      "already_configured": "This entry is already configured.",
+      "no_vehicles": "No vehicle is released for the export in IDmate. Set the vehicle to “Home Assistant → IDmate” there under Settings → Interfaces → Home Assistant, then start again here.",
+      "all_exported": "All released vehicles are exported already. Change their sensors on the existing entry with “Configure”.",
+      "switched": "The existing MQTT entry of this vehicle now sends straight to IDmate.",
+      "reauth_successful": "The new token is saved."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "IDMate — options",
-        "description": "Adjust the mapping (and, for telemetry, the send interval).",
+        "description": "Change the sensors and when values are sent.",
         "data": {
           "soc_entity": "State of charge (%)",
           "speed_entity": "Speed",

@@ -1,4 +1,4 @@
-"""IDMate: push HA vehicle telemetry (MQTT) and import IDMate vehicles (HTTP)."""
+"""IDMate: export HA vehicles to IDMate and import IDMate vehicles into HA."""
 
 from __future__ import annotations
 
@@ -13,10 +13,12 @@ from homeassistant.helpers.event import async_track_time_interval
 from .const import (
     CONF_INTERVAL,
     CONF_MODE,
+    CONF_URL,
     DEFAULT_INTERVAL,
     DOMAIN,
     MODE_IMPORT,
 )
+from .exporter import IdmateExporter
 from .importer import IdmateImportCoordinator
 from .telemetry import IdmateTelemetry
 
@@ -34,7 +36,7 @@ def _merged_config(entry: ConfigEntry) -> dict:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up one config entry — telemetry (MQTT) or vehicle import (HTTP)."""
+    """Set up one config entry — export (HTTP or MQTT) or vehicle import."""
     cfg = _merged_config(entry)
 
     if cfg.get(CONF_MODE) == MODE_IMPORT:
@@ -45,12 +47,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
         return True
 
-    telem = IdmateTelemetry(hass, cfg)
+    over_http = bool(cfg.get(CONF_URL))
+    telem = IdmateExporter(hass, cfg) if over_http else IdmateTelemetry(hass, cfg)
     await hass.async_add_executor_job(telem.start)
 
     interval = timedelta(seconds=int(cfg.get(CONF_INTERVAL, DEFAULT_INTERVAL)))
 
     async def _on_interval(_now) -> None:
+        if over_http:
+            telem.tick()
+            if not await telem.async_flush():
+                entry.async_start_reauth(hass)  # shown once, HA keeps track
+            return
         # tick() reads states (cheap) and hands the publish to paho's network
         # thread; run it in the executor to keep AES off the event loop.
         await hass.async_add_executor_job(telem.tick)

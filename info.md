@@ -1,15 +1,14 @@
 # IDMate Telemetry
 
-Bridge Home Assistant to [IDmate](https://github.com/IDmate-app/IDMate). Two kinds
-of config entry (chosen from a menu):
+Bridge Home Assistant to [IDmate](https://github.com/IDmate-app/IDMate), in two
+directions chosen from a menu:
 
-- **Vehicle telemetry (MQTT)** — live vehicle data as AES-256-CBC encrypted MQTT
-  telegrams, byte-identical to the ESP32 firmware. HA publishes to the internal
-  LAN broker (plain, anonymous); the AES key is the security. Adaptive sending
-  (distance / heading / heartbeat) like the firmware's GPS state machine.
-- **Import IDMate vehicles (HTTP)** — pulls vehicles you exposed in IDMate into
-  HA as devices with sensors and a location tracker.
+- **Export: Home Assistant → IDmate** — choose the vehicle in IDmate, assign the
+  sensors, done. Sends by distance, heading and heartbeat; values are queued while
+  IDmate is not reachable; implausible positions are left out.
+- **Import: IDmate → Home Assistant** — vehicles from IDmate as devices with
+  sensors and a location tracker.
 
 Add as many entries as you like. Everything is configured in the UI; no secrets
 live in this repository. (Charge tracking lives in a Home Assistant automation
-posting to IDMate's `/api/charge/reading`, not in this integration.)
+posting to IDmate's `/api/charge/reading`, not in this integration.)

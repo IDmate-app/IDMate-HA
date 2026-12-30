@@ -22,6 +22,12 @@ CONF_MIN_DISTANCE = "min_distance"  # send when moved at least this far (m)
 CONF_MIN_HEADING = "min_heading"  # send when bearing changed at least this much (deg)
 CONF_STILL_POINTS = "still_points"  # standstill points (v=0) to send after stopping
 
+# ── Export straight to the IDMate server (HTTP) ──────────────
+# A telemetry entry with a URL sends over HTTP, one without over MQTT.
+CONF_URL = "url"
+CONF_TOKEN = "token"
+CONF_SOURCE_DEVICE = "source_device"  # only used to suggest entities
+
 # ── Telemetry: entity-mapping config keys ────────────────────
 CONF_SOC = "soc_entity"
 CONF_SPEED = "speed_entity"

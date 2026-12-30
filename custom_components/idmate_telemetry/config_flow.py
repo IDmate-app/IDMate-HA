@@ -1,4 +1,4 @@
-"""Config + options flow for IDMate (telemetry + vehicle import)."""
+"""Config + options flow for IDMate (export to and import from IDMate)."""
 
 from __future__ import annotations
 
@@ -42,9 +42,12 @@ from .const import (
     CONF_RANGE,
     CONF_SOC,
     CONF_STILL_POINTS,
+    CONF_SOURCE_DEVICE,
     CONF_SPEED,
     CONF_TLS,
     CONF_TLS_INSECURE,
+    CONF_TOKEN,
+    CONF_URL,
     CONF_USERNAME,
     DEFAULT_IMPORT_INTERVAL,
     DEFAULT_INTERVAL,
@@ -59,7 +62,10 @@ from .const import (
     MODE_IMPORT,
     MODE_TELEMETRY,
 )
+from .exporter import async_fetch_targets
+from .suggest import suggest_entities
 
+MENU_EXPORT = "export_vehicle"
 MENU_IMPORT = "import_vehicles"  # menu/step id (avoid HA's reserved 'import' step)
 
 _TEXT = selector.TextSelector()
@@ -106,11 +112,11 @@ def _entity(domain: str):
 
 
 def _opt(fields: dict, key: str, sel, defaults: dict, *, required: bool = False):
+    # Suggested, not default: a default would come back when the field is cleared.
     marker = vol.Required if required else vol.Optional
-    if defaults.get(key) not in (None, ""):
-        fields[marker(key, default=defaults[key])] = sel
-    else:
-        fields[marker(key)] = sel
+    value = defaults.get(key)
+    hint = {"suggested_value": value} if value not in (None, "") else None
+    fields[marker(key, description=hint)] = sel
 
 
 # ── schemas ──────────────────────────────────────────────────
@@ -139,20 +145,36 @@ def _connection_schema(d: dict[str, Any]) -> vol.Schema:
     )
 
 
+# (key, entity domain, required), in the order of the form
+_ENTITIES = [
+    (CONF_SOC, "sensor", True),
+    (CONF_SPEED, "sensor", True),
+    (CONF_LOCATION, "device_tracker", False),
+    (CONF_ODOMETER, "sensor", False),
+    (CONF_RANGE, "sensor", False),
+    (CONF_POWER, "sensor", False),
+    (CONF_EXT_TEMP, "sensor", False),
+    (CONF_SOE, "sensor", False),
+    (CONF_HVAC, "sensor", False),
+    (CONF_CABIN_TEMP, "sensor", False),
+    (CONF_HEADING, "sensor", False),
+]
+
+
 def _entities_schema(d: dict[str, Any]) -> vol.Schema:
     fields: dict = {}
-    _opt(fields, CONF_SOC, _entity("sensor"), d, required=True)
-    _opt(fields, CONF_SPEED, _entity("sensor"), d, required=True)
-    _opt(fields, CONF_LOCATION, _entity("device_tracker"), d)
-    _opt(fields, CONF_ODOMETER, _entity("sensor"), d)
-    _opt(fields, CONF_RANGE, _entity("sensor"), d)
-    _opt(fields, CONF_POWER, _entity("sensor"), d)
-    _opt(fields, CONF_EXT_TEMP, _entity("sensor"), d)
-    _opt(fields, CONF_SOE, _entity("sensor"), d)
-    _opt(fields, CONF_HVAC, _entity("sensor"), d)
-    _opt(fields, CONF_CABIN_TEMP, _entity("sensor"), d)
-    _opt(fields, CONF_HEADING, _entity("sensor"), d)
+    for key, domain, required in _ENTITIES:
+        _opt(fields, key, _entity(domain), d, required=required)
     return vol.Schema(fields)
+
+
+def _server_schema(d: dict[str, Any]) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_URL, default=d.get(CONF_URL, "")): _TEXT,
+            vol.Required(CONF_TOKEN, default=d.get(CONF_TOKEN, "")): _PASSWORD,
+        }
+    )
 
 
 def _import_schema(d: dict[str, Any]) -> vol.Schema:
@@ -220,21 +242,179 @@ async def _validate_import(hass, url: str, token: str) -> str | None:
 
 # ── config flow ──────────────────────────────────────────────
 class IdmateTelemetryConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Menu → telemetry (2 steps) or import IDMate vehicles (1 step)."""
+    """Menu → export (server → vehicle → sensors) or import (server)."""
 
     VERSION = 1
 
     def __init__(self) -> None:
         self._connection: dict[str, Any] = {}
+        self._targets: list[dict[str, Any]] = []
+        self._suggested: dict[str, Any] = {}
+        self._title = ""
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        return self.async_show_menu(
-            step_id="user", menu_options=[MODE_TELEMETRY, MENU_IMPORT]
+        options = [MENU_EXPORT, MENU_IMPORT]
+        if self.show_advanced_options:
+            options.append(MODE_TELEMETRY)  # own MQTT broker, by hand
+        return self.async_show_menu(step_id="user", menu_options=options)
+
+    # ----- export: Home Assistant -> IDMate -----
+    def _known_servers(self) -> list[tuple[str, str]]:
+        """Address and token of the entries set up before, without repeats."""
+        found = []
+        for entry in self._async_current_entries():
+            cfg = {**entry.data, **entry.options}
+            for url, token in ((CONF_URL, CONF_TOKEN), (CONF_IMPORT_URL, CONF_IMPORT_TOKEN)):
+                pair = (cfg.get(url), cfg.get(token))
+                if all(pair) and pair not in found:
+                    found.append(pair)
+        return found
+
+    async def async_step_export_vehicle(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Server address and token; skipped when an entry already has them."""
+        errors: dict[str, str] = {}
+        tries = self._known_servers()
+        if user_input is not None:
+            url = _normalize_url(user_input[CONF_URL])
+            user_input[CONF_URL] = url
+            tries = [(url, user_input[CONF_TOKEN].strip())]
+        for url, token in tries:
+            targets, err = await async_fetch_targets(self.hass, url, token)
+            if err:
+                if user_input is not None:
+                    errors["base"] = err
+                continue
+            self._connection = {CONF_URL: url, CONF_TOKEN: token}
+            self._targets = targets
+            return await self.async_step_vehicle()
+        known = {CONF_URL: tries[0][0], CONF_TOKEN: tries[0][1]} if tries else {}
+        return self.async_show_form(
+            step_id=MENU_EXPORT,
+            data_schema=_server_schema(user_input or known),
+            errors=errors,
         )
 
-    # ----- telemetry -----
+    def _entry_for(self, device: str) -> ConfigEntry | None:
+        """The entry that already sends this vehicle, over HTTP or MQTT."""
+        for entry in self._async_current_entries():
+            if entry.data.get(CONF_MODE) != MODE_IMPORT and entry.data.get(CONF_DEVICE) == device:
+                return entry
+        return None
+
+    async def async_step_vehicle(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Which IDMate vehicle, and which HA device its values come from."""
+        if user_input is not None:
+            device = user_input[CONF_DEVICE]
+            target = next(v for v in self._targets if v["device"] == device)
+            self._title = target.get("name") or device
+            self._connection[CONF_DEVICE] = device
+            self._suggested = suggest_entities(self.hass, user_input.get(CONF_SOURCE_DEVICE))
+            entry = self._entry_for(device)
+            if entry is not None:  # keep what was mapped for MQTT
+                self._suggested.update(
+                    {k: v for k, v in {**entry.data, **entry.options}.items() if v not in (None, "")}
+                )
+            return await self.async_step_sensors()
+
+        free = []
+        for v in self._targets:
+            entry = self._entry_for(v["device"])
+            if entry is None or not entry.data.get(CONF_URL):
+                free.append(v)
+        if not free:
+            return self.async_abort(reason="all_exported" if self._targets else "no_vehicles")
+        options = []
+        for v in free:
+            name, plate = v.get("name") or v["device"], v.get("plate")
+            label = f"{name} ({plate})" if plate and plate != name else name
+            options.append(selector.SelectOptionDict(value=v["device"], label=label))
+        return self.async_show_form(
+            step_id="vehicle",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_DEVICE, default=free[0]["device"]): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=options, mode=selector.SelectSelectorMode.LIST
+                        )
+                    ),
+                    vol.Optional(CONF_SOURCE_DEVICE): selector.DeviceSelector(
+                        selector.DeviceSelectorConfig(
+                            entity=[selector.EntityFilterSelectorConfig(domain="sensor")]
+                        )
+                    ),
+                }
+            ),
+        )
+
+    async def async_step_sensors(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Which entity holds which value."""
+        if user_input is None:
+            return self.async_show_form(
+                step_id="sensors",
+                data_schema=_entities_schema(self._suggested),
+                description_placeholders={"vehicle": self._title},
+            )
+        device = self._connection[CONF_DEVICE]
+        title = f"Export: {self._title}"
+        data = {CONF_MODE: MODE_TELEMETRY, **self._connection, **user_input}
+        entry = self._entry_for(device)
+        if entry is not None:  # was MQTT: switch over instead of sending twice
+            old = {**entry.data, **entry.options}
+            keep = (CONF_INTERVAL, CONF_MAX_INTERVAL, CONF_MIN_DISTANCE, CONF_MIN_HEADING, CONF_STILL_POINTS)
+            data.update({k: old[k] for k in keep if k in old})
+            self.hass.config_entries.async_update_entry(entry, title=title, data=data, options={})
+            await self.hass.config_entries.async_reload(entry.entry_id)
+            return self.async_abort(reason="switched")
+        await self.async_set_unique_id(f"{DOMAIN}_tele_{device}")
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(title=title, data=data)
+
+    # ----- new token (IDMate rejected the stored one) -----
+    async def async_step_reauth(self, entry_data) -> ConfigFlowResult:
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        is_import = entry.data.get(CONF_MODE) == MODE_IMPORT
+        url = entry.data[CONF_IMPORT_URL if is_import else CONF_URL]
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            token = user_input[CONF_TOKEN].strip()
+            if is_import:
+                err = await _validate_import(self.hass, url, token)
+            else:
+                _, err = await async_fetch_targets(self.hass, url, token)
+            if not err:
+                # One token per server: renew it in all entries of this server.
+                for other in self._async_current_entries():
+                    for u, t in ((CONF_URL, CONF_TOKEN), (CONF_IMPORT_URL, CONF_IMPORT_TOKEN)):
+                        if other.data.get(u) == url:
+                            self.hass.config_entries.async_update_entry(
+                                other, data={**other.data, t: token}
+                            )
+                            self.hass.async_create_task(
+                                self.hass.config_entries.async_reload(other.entry_id)
+                            )
+                return self.async_abort(reason="reauth_successful")
+            errors["base"] = err
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({vol.Required(CONF_TOKEN): _PASSWORD}),
+            errors=errors,
+            description_placeholders={"url": url},
+        )
+
+    # ----- MQTT by hand (advanced mode) -----
     async def async_step_telemetry(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -311,10 +491,13 @@ class IdmateTelemetryOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        current = {**self._entry.data, **self._entry.options}
         if user_input is not None:
+            if current.get(CONF_MODE) != MODE_IMPORT:
+                # Options lie over data: a cleared field has to be stored as empty.
+                user_input = {**{key: None for key, _, _ in _ENTITIES}, **user_input}
             return self.async_create_entry(title="", data=user_input)
 
-        current = {**self._entry.data, **self._entry.options}
         if current.get(CONF_MODE) == MODE_IMPORT:
             schema = vol.Schema(
                 {

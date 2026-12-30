@@ -1,18 +1,15 @@
 # IDMate Telemetry — Home Assistant Integration
 
 Bridge Home Assistant to [IDmate](https://github.com/IDmate-app/IDMate). The
-integration offers two kinds of config entry (pick from a menu when adding it),
-and you can add as many as you like:
+integration works in two directions; you pick one from a menu when adding it,
+and you can add as many entries as you like:
 
-1. **Vehicle telemetry (MQTT)** — sends live vehicle data as **AES-256-CBC
-   encrypted MQTT telegrams**, byte-identical to the ESP32 firmware
-   ([IDTelemetry](https://github.com/IDmate-app/IDTelemetry)). HA publishes to the IDMate
-   broker on the **LAN** — plain (port 1883), anonymous, exactly like the
-   sticks; the AES key is the security. The broker stays internal (no external
-   exposure) and the IDMate server needs **no changes**.
-2. **Import IDMate vehicles (HTTP)** — the reverse direction: pulls the latest
-   state of vehicles you exposed in IDMate (e.g. the CAN/ESP32 loggers) and
-   creates HA devices with sensors and a location tracker.
+1. **Export: Home Assistant → IDmate** — choose the vehicle in IDmate, then
+   assign the sensors. The values go straight to the IDmate server (HTTP,
+   token); no broker and no encryption key needed.
+2. **Import: IDmate → Home Assistant** — the reverse direction: pulls the latest
+   state of vehicles from IDmate (e.g. the CAN/ESP32 loggers) and creates HA
+   devices with sensors and a location tracker.
 
 Use this when you already have a vehicle in Home Assistant (Tesla via TeslaMate,
 the official Tesla integration, a Volkswagen/ID. integration, etc.) and want to
@@ -23,21 +20,13 @@ feed it into IDMate — or to bring IDMate's own logged vehicles back into HA.
 > Assistant automation that POSTs to IDMate's `/api/charge/reading` webhook
 > instead; see `homeassistant/idmate_charge_tracker.yaml` in the IDMate repo.
 
-## Why MQTT instead of a direct InfluxDB write?
+## Security
 
-- **No InfluxDB token in Home Assistant.** HA only talks to the broker on the LAN.
-- **App-layer encryption is the security.** Each telegram is AES-256-CBC
-  encrypted with a key the broker never sees — so the broker needs neither TLS
-  nor authentication, just like the ESP32 sticks. The broker stays internal.
-- **Same path as the hardware loggers.** One ingestion path on the server side.
-
-## Security model
-
-The repository contains **no secrets**. Broker IP and the AES key are entered in
-the Home Assistant UI and stored encrypted in HA's `.storage`. Security comes
-from the per-telegram **AES** layer — the broker is plain/anonymous and not
-exposed externally, exactly as the firmware uses it. A public repo is therefore
-the correct and secure choice (and lets HACS install it without a GitHub token).
+The repository contains **no secrets**. Address and token are entered in the Home
+Assistant UI and stored in HA's `.storage`. The token is generated in IDmate; it
+can only write to vehicles set to *Home Assistant → IDmate* there, and each
+vehicle goes one way only, so values never run in a circle. Within the LAN plain
+HTTP is fine; from outside use the HTTPS address of your reverse proxy.
 
 ## Installation (HACS)
 
@@ -53,36 +42,40 @@ and restart.
 
 ## Configuration
 
-When you add the integration, a menu lets you choose **Vehicle telemetry (MQTT)**
-or **Import IDMate vehicles (HTTP)**. Add as many entries as you like (one per
-vehicle).
+### First, in IDmate
 
-### Vehicle telemetry (MQTT)
+**Settings → Interfaces → Home Assistant** (German UI: *Verwaltung →
+Schnittstellen*): generate a token and choose the direction for each vehicle.
 
-Connection:
+### Export: Home Assistant → IDmate
 
-- **Device name** — the IDMate vehicle id (e.g. `id7`). Publishes to `tele/<device>/data`.
-- **Broker LAN IP** — your Mosquitto on the LAN, plain port `1883` (default).
-- **AES key** — the same 64-char hex key as the IDMate server's `MQTT_AES_KEY`. This is the security.
-- **Username / password / TLS** — leave empty / off (IDMate's broker is plain and anonymous). Only set them for a hardened TLS broker.
-- **Evaluation interval** — default 10 s: how often the triggers are checked and
-  the minimum gap between two telegrams. The 60 s heartbeat is a separate setting
-  (see below).
+Requires IDmate 1.2.381 or newer.
 
-In short: **broker IP + AES key** is all you normally enter.
+1. **Connection** — address of the IDmate server (the LAN IP is enough) and the
+   token. Asked once; further vehicles use the same connection.
+2. **Vehicle** — the vehicle in IDmate. Optionally also pick the device of the
+   car in Home Assistant: the sensors are then suggested from it.
+3. **Sensors** — state of charge and speed are required; location
+   (`device_tracker`), odometer, remaining range, power, outside temperature,
+   energy content (kWh/Wh), auxiliary power (climate/heating, W/kW), cabin
+   temperature and heading are optional. Units are detected from
+   `unit_of_measurement` (`m`/`km`/`mi`, `W`/`kW`, `Wh`/`kWh`, `mph`).
 
-Entity mapping (SoC + speed required, rest optional):
+Sensors and send intervals can be changed later with **Configure**. While IDmate
+is not reachable the values are queued in memory and sent afterwards with their
+original time.
 
-- State of charge (%), speed, location (`device_tracker`), odometer, remaining
-  range, power, outside temperature, energy content (kWh/Wh), auxiliary power
-  (climate/heating, W/kW), cabin temperature, heading (optional override; by
-  default it is computed from GPS). Each field has an inline hint explaining it.
-- Units for range / power / odometer / energy are auto-detected from
-  `unit_of_measurement` (`m`/`km`/`mi`, `W`/`kW`, `Wh`/`kWh`, `mph`).
+If the vehicle is already sent over MQTT by this integration, choosing it here
+switches that entry over and keeps its sensors. If another automation writes the
+same vehicle to IDmate, turn it off, otherwise both sources mix.
+
+**Implausible positions.** Some car integrations alternate between the live
+position and an old one. Positions the car cannot have reached are left out; all
+other values are still sent.
 
 **Adaptive sending (GPS state machine).** Instead of a dumb fixed timer the
 integration mirrors the ESP32 firmware: it *evaluates* every `interval` seconds
-(the throttle floor — it never sends faster than this) and only emits a telegram
+(default 10 s, the throttle floor — it never sends faster than this) and only sends
 when a trigger fires:
 
 - **Distance** — moved ≥ `min_distance` (default 100 m): dense points in town,
@@ -97,18 +90,18 @@ the rate bounded by `interval` and produces a much finer track than fixed-interv
 sampling without flooding InfluxDB. Charge tracking is handled separately by a
 Home Assistant automation, so there is no charging entity here.
 
-### Import IDMate vehicles (HTTP)
+### Export over your own MQTT broker
 
-Brings vehicles that live in IDMate (e.g. the CAN/ESP32 loggers) **into** Home
-Assistant.
+Entries set up before version 1.5.0 keep working unchanged: AES-256-CBC encrypted
+telegrams, byte-identical to the ESP32 firmware
+([IDTelemetry](https://github.com/IDmate-app/IDTelemetry)), to the broker on the
+LAN. New ones can be added while *Advanced mode* is on in your Home Assistant
+profile; you then enter device name, broker IP and the server's `MQTT_AES_KEY`
+by hand.
 
-First, in **IDMate → Admin → Interfaces** (German UI: *Schnittstellen*): generate a read token and tick
-the vehicles you want to expose. Leave anything that originates in HA unticked —
-there is no loopback. Then add this integration:
+### Import: IDmate → Home Assistant
 
-- **IDMate base URL** — e.g. `http://192.168.1.5:3004`.
-- **Read token** — the token shown on that IDMate admin tab.
-- **Poll interval** — default 30 s.
+Enter the address and the token (see above) and the poll interval (default 30 s).
 
 For each exposed vehicle the integration creates a **device** with sensors (state
 of charge, speed, power, range, odometer, heading, voltage, current, battery &
@@ -121,8 +114,7 @@ the entry.
 ## Requirements
 
 - Home Assistant 2024.1+.
-- An IDMate server with its MQTT bridge enabled and a vehicle with the matching
-  `device` id.
+- An IDmate server (1.2.381 or newer for the export).
 - `paho-mqtt` and `cryptography` ship with Home Assistant — no extra installs.
 
 ## License
