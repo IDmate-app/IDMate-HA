@@ -212,3 +212,29 @@ def test_guard_accepts_real_changes():
     assert not g.accept(52.0, 10.0, 200, 0)
     assert g.accept(52.0, 10.0, 400, 0)               # still there after five minutes
     assert g.accept(52.03, 10.0, 460, 130)            # motorway, 3.3 km in a minute
+
+
+async def test_old_and_new_side_by_side(hass, aioclient_mock):
+    """One vehicle still over MQTT, one straight to IDMate, plus an import."""
+    aioclient_mock.post(f"{URL}/api/ha/state", json={"ok": True}, headers=JSON)
+    aioclient_mock.get(f"{URL}/api/ha/vehicles", headers=JSON, json={"vehicles": [
+        {"device": "car3", "name": "Car Three", "plate": "AA 3", "state": {"soc": 70}}]})
+    old = MockConfigEntry(domain=DOMAIN, data={**MQTT, "soc_entity": "sensor.x_soc", "speed_entity": "sensor.x_speed"})
+    new = MockConfigEntry(domain=DOMAIN, data={**HTTP, "device": "car2"})
+    imp = MockConfigEntry(domain=DOMAIN, data={"mode": "import", "import_url": URL, "import_token": "tok",
+                                              "import_interval": 30})
+    with patch("paho.mqtt.client.Client") as client:
+        for e in (old, new, imp):
+            e.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(old.entry_id)
+        await hass.async_block_till_done()
+        assert {e.state.value for e in (old, new, imp)} == {"loaded"}
+        assert "70" in [s.state for s in hass.states.async_all("sensor")]      # imported
+        _drive(hass, 50.0)
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert client.return_value.publish.call_args[0][0] == "tele/car1/data"
+        posts = [c for c in aioclient_mock.mock_calls if c[0] == "POST"]
+        assert {c[2]["device"] for c in posts} == {"car2"}
+        for e in (old, new, imp):
+            assert await hass.config_entries.async_unload(e.entry_id)
